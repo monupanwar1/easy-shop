@@ -32,7 +32,7 @@ spec:
           name: ts-config
       containers:
       - name: migration
-        image: iemafzal/easyshop-migration:9
+        image: kunalpanwar/easyshop-migration:v1
         envFrom:
           - configMapRef:
               name: easyshop-config
@@ -40,7 +40,7 @@ spec:
               name: easyshop-secrets
         env:
         - name: MONGODB_URI
-          value: "mongodb://mongodb-0.mongodb-service.easyshop.svc.cluster.local:27017/easyshop"
+          value: "mongodb://mongodb-service:27017/easyshop"
         - name: NODE_ENV
           value: "development"
         volumeMounts:

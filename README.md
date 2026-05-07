@@ -254,6 +254,507 @@ easyshop/
 │   └── styles/          # Global styles and Tailwind config
 ├── public/              # Static assets
 └── scripts/            # Database migration scripts
+
+
+# EasyShop Kubernetes Local Deployment Guide
+
+## Overview
+
+This project was deployed locally using:
+
+* kind
+* Docker
+* kubectl
+* Kubernetes
+
+The setup includes:
+
+* Next.js application deployment
+* MongoDB StatefulSet
+* Persistent storage
+* Kubernetes Services
+* Ingress
+* Migration Jobs
+* HPA Autoscaling
+* Metrics Server
+
+---
+
+# Architecture
+
+```txt
+Browser
+   ↓
+Port Forward / Ingress
+   ↓
+Kubernetes Service
+   ↓
+EasyShop Pods
+   ↓
+MongoDB Service
+   ↓
+MongoDB StatefulSet
+   ↓
+Persistent Volume
+```
+
+---
+
+# Project Structure
+
+```txt
+kubernetes/
+├── 00-kind-config.yaml
+├── 01-namespace.yaml
+├── 02-mongodb-pv.yaml
+├── 04-configmap.yaml
+├── 05-secrets.yaml
+├── 06-mongodb-service.yaml
+├── 07-mongodb-statefulset.yaml
+├── 08-easyshop-deployment.yaml
+├── 09-easyshop-service.yaml
+├── 10-ingress.yaml
+├── 11-hpa.yaml
+├── 12-migration-job.yaml
+├── 13-redis-service.yaml
+├── 14-redis-deployment.yaml
+├── easyshop-certificate.yaml
+├── selfsigned-issuer.yaml
+└── kustomization.yaml
+```
+
+---
+
+# Prerequisites
+
+Install:
+
+| Tool    | Purpose                  |
+| ------- | ------------------------ |
+| Docker  | Container runtime        |
+| kubectl | Kubernetes CLI           |
+| kind    | Local Kubernetes cluster |
+
+---
+
+# Create kind Cluster
+
+```bash
+kind create cluster --config 00-kind-config.yaml
+```
+
+Verify:
+
+```bash
+kubectl get nodes
+```
+
+---
+
+# Create Namespace
+
+```bash
+kubectl apply -f 01-namespace.yaml
+```
+
+Verify:
+
+```bash
+kubectl get ns
+```
+
+---
+
+# Create ConfigMap
+
+```bash
+kubectl apply -f 04-configmap.yaml
+```
+
+Verify:
+
+```bash
+kubectl get configmap -A
+```
+
+---
+
+# Create Secrets
+
+Generate secrets:
+
+```bash
+openssl rand -base64 32
+openssl rand -hex 32
+```
+
+Apply secrets:
+
+```bash
+kubectl apply -f 05-secrets.yaml
+```
+
+Verify:
+
+```bash
+kubectl get secrets -n easyshop
+```
+
+---
+
+# MongoDB Persistent Volume
+
+For local kind setup use:
+
+```yaml
+hostPath:
+  path: "/mnt/data/mongodb"
+```
+
+Apply:
+
+```bash
+kubectl apply -f 02-mongodb-pv.yaml
+```
+
+Verify:
+
+```bash
+kubectl get pv
+```
+
+---
+
+# MongoDB Service
+
+Apply:
+
+```bash
+kubectl apply -f 06-mongodb-service.yaml
+```
+
+Verify:
+
+```bash
+kubectl get svc -n easyshop
+```
+
+---
+
+# MongoDB StatefulSet
+
+Important change for local kind:
+
+```yaml
+storageClassName: "manual"
+```
+
+Apply:
+
+```bash
+kubectl apply -f 07-mongodb-statefulset.yaml
+```
+
+Verify:
+
+```bash
+kubectl get pods -n easyshop
+kubectl get pvc -n easyshop
+```
+
+---
+
+# Build Application Docker Image
+
+```bash
+docker build -t <dockerhub-username>/easyshop:v1 .
+```
+
+Push image:
+
+```bash
+docker push <dockerhub-username>/easyshop:v1
+```
+
+---
+
+# EasyShop Deployment
+
+Update image in:
+
+```txt
+08-easyshop-deployment.yaml
+```
+
+Example:
+
+```yaml
+image: <dockerhub-username>/easyshop:v1
+```
+
+Apply:
+
+```bash
+kubectl apply -f 08-easyshop-deployment.yaml
+```
+
+Verify:
+
+```bash
+kubectl get pods -n easyshop
+```
+
+---
+
+# EasyShop Service
+
+Apply:
+
+```bash
+kubectl apply -f 09-easyshop-service.yaml
+```
+
+Verify:
+
+```bash
+kubectl get svc -n easyshop
+```
+
+---
+
+# Install NGINX Ingress Controller
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+```
+
+Verify:
+
+```bash
+kubectl get pods -n ingress-nginx
+```
+
+---
+
+# Local Ingress Configuration
+
+Recommended local host:
+
+```yaml
+host: easyshop.local
+```
+
+Modern ingress format:
+
+```yaml
+spec:
+  ingressClassName: nginx
+```
+
+Apply:
+
+```bash
+kubectl apply -f 10-ingress.yaml
+```
+
+---
+
+# Open Application Locally
+
+Port forward service:
+
+```bash
+kubectl port-forward svc/easyshop-service 3000:80 -n easyshop
+```
+
+Open browser:
+
+```txt
+http://localhost:3000
+```
+
+---
+
+# Migration Job
+
+Build migration image:
+
+```bash
+docker build -f Dockerfile.migration -t <dockerhub-username>/easyshop-migration:v1 .
+```
+
+Push image:
+
+```bash
+docker push <dockerhub-username>/easyshop-migration:v1
+```
+
+Update:
+
+```yaml
+image: <dockerhub-username>/easyshop-migration:v1
+```
+
+Apply job:
+
+```bash
+kubectl apply -f 12-migration-job.yaml
+```
+
+Logs:
+
+```bash
+kubectl logs job/db-migration-job-v2 -n easyshop
+```
+
+---
+
+# HPA (Horizontal Pod Autoscaler)
+
+Example configuration:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+
+metadata:
+  name: easyshop-hpa
+  namespace: easyshop
+
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: easyshop
+
+  minReplicas: 2
+  maxReplicas: 5
+
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+```
+
+Apply:
+
+```bash
+kubectl apply -f 11-hpa.yaml
+```
+
+Verify:
+
+```bash
+kubectl get hpa -n easyshop
+```
+
+---
+
+# Metrics Server
+
+Install:
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+```
+
+Edit deployment:
+
+```bash
+kubectl edit deployment metrics-server -n kube-system
+```
+
+Add:
+
+```yaml
+- --kubelet-insecure-tls
+```
+
+Verify:
+
+```bash
+kubectl top pods -n easyshop
+```
+
+---
+
+# Useful Commands
+
+## Get All Resources
+
+```bash
+kubectl get all -n easyshop
+```
+
+---
+
+## Watch Pods
+
+```bash
+kubectl get pods -n easyshop -w
+```
+
+---
+
+## Logs
+
+```bash
+kubectl logs deployment/easyshop -n easyshop
+```
+
+---
+
+## Restart Deployment
+
+```bash
+kubectl rollout restart deployment easyshop -n easyshop
+```
+
+---
+
+## Delete Job
+
+```bash
+kubectl delete job db-migration-job-v2 -n easyshop
+```
+
+---
+
+# Production Concepts Learned
+
+This setup covers:
+
+* Kubernetes Deployments
+* StatefulSets
+* Persistent Volumes
+* ConfigMaps
+* Secrets
+* Ingress
+* DNS Routing
+* Horizontal Pod Autoscaling
+* Metrics Server
+* Migration Jobs
+* Docker Images
+* Kubernetes Networking
+* Service Discovery
+* Container Orchestration
+
+---
+
+# Final Result
+
+EasyShop successfully runs locally on Kubernetes using kind with:
+
+* scalable pods
+* persistent MongoDB storage
+* autoscaling
+* migration jobs
+* ingress routing
+* production-style deployment flow
+
 ```
 
 ## 🤝 Contributing
@@ -283,20 +784,10 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - [Redux Toolkit](https://redux-toolkit.js.org/)
 - [Radix UI](https://www.radix-ui.com/)
 
-## 📫 Contact
-
-For questions or feedback, please open an issue or contact the maintainers:
-
-- Maintainer - [@Md. Afzal hassan Ehsani](https://github.com/iemafzalhassan)
-- Project Link: [https://github.com/iemafzalhassan/easyshop](https://github.com/iemafzalhassan/easyshop)
 
 ---
 
-<div align="center">
-  <p>
-    Made with ❤️ by <a href="https://iemafzalhassan.tech" target="_blank"><b>Md. Afzal Hassan Ehsani</b></a>
-  </p>
-</div>
+
 
 
 # EasyShop Deployment
